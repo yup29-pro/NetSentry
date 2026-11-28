@@ -1,0 +1,72 @@
+version: '3.8'
+
+services:
+  # 1. PostgreSQL Persistent Relational Database
+  postgres:
+    image: postgres:15-alpine
+    container_name: netsentry_postgres
+    restart: always
+    environment:
+      POSTGRES_DB: netsentry
+      POSTGRES_USER: netsentry_user
+      POSTGRES_PASSWORD: netsentry_password
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./database/init.sql:/docker-entrypoint-initdb.d/init.sql
+    networks:
+      - netsentry_net
+
+  # 2. Redis Event & Stream Cache
+  redis:
+    image: redis:7-alpine
+    container_name: netsentry_redis
+    restart: always
+    ports:
+      - "6379:6379"
+    networks:
+      - netsentry_net
+
+  # 3. NetSentry FastAPI Backend
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: netsentry_backend
+    restart: always
+    environment:
+      - DATABASE_URL=postgresql://netsentry_user:netsentry_password@postgres:5432/netsentry
+      - REDIS_URL=redis://redis:6379/0
+      - EVE_JSON_PATH=/var/log/suricata/eve.json
+    volumes:
+      # Mount host Suricata EVE log directory (read-only)
+      - /var/log/suricata:/var/log/suricata:ro
+    ports:
+      - "8000:8000"
+    depends_on:
+      - postgres
+      - redis
+    networks:
+      - netsentry_net
+
+  # 4. NetSentry React Frontend (Nginx Production Build)
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: netsentry_frontend
+    restart: always
+    ports:
+      - "80:80"
+    depends_on:
+      - backend
+    networks:
+      - netsentry_net
+
+networks:
+  netsentry_net:
+    driver: bridge
+
+volumes:
+  pgdata:
